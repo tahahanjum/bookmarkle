@@ -148,6 +148,17 @@
     return `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=${encodeURIComponent(origin)}`;
   }
 
+  const iconMissing = new Map();
+
+  // For unknown sites the icon service sends a 404 along with a 16px globe, which
+  // an <img> treats as loaded. Real 16px icons exist too, so the status decides.
+  function isGlobe(src) {
+    if (!iconMissing.has(src)) {
+      iconMissing.set(src, fetch(src, { credentials: 'omit' }).then(r => r.status === 404, () => false));
+    }
+    return iconMissing.get(src);
+  }
+
   function colorFor(str) {
     let n = 0;
     for (let i = 0; i < str.length; i++) { n = (n * 31 + str.charCodeAt(i)) % 360; }
@@ -225,26 +236,140 @@
     else { window.location.href = url; }
   }
 
+  let paintedSrc = null;
+  let paintedUrl = '';
+
+  // Swaps the picture only once it is ready to be drawn, so it never appears in pieces.
+  async function putWallpaper(url, src) {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => { /* very large files may still draw */ });
+    if (paintedSrc !== src) {
+      if (url.startsWith('blob:')) { URL.revokeObjectURL(url); }
+      return false;
+    }
+    $('#wallpaper').style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`;
+    glassSource = url;
+    refreshGlass();
+    if (paintedUrl.startsWith('blob:') && paintedUrl !== url) { URL.revokeObjectURL(paintedUrl); }
+    paintedUrl = url;
+    return true;
+  }
+
+  let glassSource = '';
+  let glassKey = '';
+  let glassUrl = '';
+
+  // The wallpaper stands still, so its blurred look behind the boards is made once
+  // instead of the browser blurring it again on every frame.
+  async function refreshGlass() {
+    const root = document.documentElement;
+    const t = Store.currentTheme();
+    const light = Store.state.settings.theme === 'light';
+    const blur = num(t.blur, 16);
+    const w = root.clientWidth;
+    const h = window.innerHeight;
+    const key = [glassSource, blur, w, h, light].join('|');
+    if (key === glassKey) { return; }
+    glassKey = key;
+    root.removeAttribute('data-glass');
+    // A faint blur needs the full detail, so the browser keeps doing those.
+    if (!glassSource || blur < 6 || !w || !h) { return; }
+    try {
+      const scale = 0.25;
+      const cw = Math.ceil(w * scale);
+      const ch = Math.ceil(h * scale);
+      const blob = await (await fetch(glassSource)).blob();
+      const full = await createImageBitmap(blob, { resizeWidth: cw * 2, resizeQuality: 'medium' });
+      if (key !== glassKey) { full.close(); return; }
+
+      const sharp = new OffscreenCanvas(cw, ch);
+      const a = sharp.getContext('2d');
+      const fit = Math.max(cw / full.width, ch / full.height);
+      a.drawImage(full, (cw - full.width * fit) / 2, (ch - full.height * fit) / 2, full.width * fit, full.height * fit);
+      full.close();
+      // Same shade as #wallpaper-tint.
+      const shade = a.createLinearGradient(0, 0, 0, ch * 0.22);
+      shade.addColorStop(0, light ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.28)');
+      shade.addColorStop(1, light ? 'rgba(255,255,255,0)' : 'rgba(0,0,0,0)');
+      a.fillStyle = shade;
+      a.fillRect(0, 0, cw, ch);
+
+      const soft = new OffscreenCanvas(cw, ch);
+      const b = soft.getContext('2d');
+      b.filter = 'saturate(120%)';
+      b.drawImage(sharp, 0, 0);
+      b.filter = `blur(${blur * scale}px) saturate(120%)`;
+      b.drawImage(sharp, 0, 0);
+      const url = URL.createObjectURL(await soft.convertToBlob());
+      const ready = new Image();
+      ready.src = url;
+      await ready.decode();
+      if (key !== glassKey) { URL.revokeObjectURL(url); return; }
+      root.style.setProperty('--glass', `url("${url}")`);
+      root.setAttribute('data-glass', '1');
+      if (glassUrl) { URL.revokeObjectURL(glassUrl); }
+      glassUrl = url;
+    } catch { /* the browser's own blur stays on */ }
+  }
+
+  // Only originals are shown. While a new one downloads, the previous one stays.
+  async function paintWallpaper(src, mode) {
+    if (src === paintedSrc) { return; }
+    paintedSrc = src;
+    if (!src) { $('#wallpaper').style.backgroundImage = 'none'; return; }
+    if (!Originals.isRemote(src)) {
+      if (await putWallpaper(resolveSrc(src), src)) { Originals.setLast(src.startsWith('data:') ? '' : src); }
+      return;
+    }
+    try {
+      let blob = await Originals.read(src).catch(() => null);
+      if (paintedSrc !== src) { return; }
+      if (!blob) {
+        if (!paintedUrl && !src.startsWith('stored:')) {
+          const before = Originals.last();
+          const old = Originals.isRemote(before) ? await Originals.read(before).catch(() => null) : null;
+          const local = before && !Originals.isRemote(before) ? before
+            : mode === 'light' ? 'wallpapers/morning-haze.png' : 'wallpapers/final-rest.jpg';
+          await putWallpaper(old ? URL.createObjectURL(old) : resolveSrc(local), src);
+          if (paintedSrc !== src) { return; }
+        }
+        if (!src.startsWith('stored:')) { toast('Getting your wallpaper in full quality...'); }
+        blob = await Originals.save(src);
+      }
+      if (await putWallpaper(URL.createObjectURL(blob), src)) {
+        Originals.setLast(src);
+        await Originals.prune(Object.values(Store.state.themes).map(x => x.wallpaperSrc));
+      }
+    } catch {
+      // Not stored (site down or disk full): let the browser try the link itself.
+      const direct = src.startsWith('stored:') ? await Store.readImage(src).catch(() => '') : src;
+      if (direct && paintedSrc === src) { await putWallpaper(direct, src); }
+    }
+  }
+
   function applyTheme() {
     const s = Store.state.settings;
     const t = Store.currentTheme();
     const root = document.documentElement;
+    // Values only the clock uses are set on it, so changing them does not restyle the page.
+    const clock = $('#clock');
 
     root.setAttribute('data-mode', s.theme);
     root.setAttribute('data-compact', s.compactMode ? '1' : '0');
     root.setAttribute('data-shorten', s.shortenTitles ? '1' : '0');
     root.setAttribute('data-clock', s.showClock === false ? '0' : '1');
-    writeClockPosition(root, s);
-    root.style.setProperty('--clock-scale', num(s.clockScale, 1));
-    root.style.setProperty('--clock-stretch', num(s.clockStretch, 1));
-    root.style.setProperty('--clock-family',
+    writeClockPosition(clock, s);
+    clock.style.setProperty('--clock-scale', num(s.clockScale, 1));
+    clock.style.setProperty('--clock-stretch', num(s.clockStretch, 1));
+    clock.style.setProperty('--clock-family',
       `"${clockFontById(s.clockFont).family}"`);
-    root.style.setProperty('--clock-ink',
+    clock.style.setProperty('--clock-ink',
       s.clockColorMode === 'custom' ? (s.clockColor || '#ffffff') : t.primary);
     root.setAttribute('data-clock-glass', s.clockGlass ? '1' : '0');
     root.setAttribute('data-clock-edit', ui.clockEdit ? '1' : '0');
-    writeClockShadow(root, s);
-    writeClockAxes(root, s.clockStretch, s.clockFont);
+    writeClockShadow(clock, s);
+    writeClockAxes(clock, s.clockStretch, s.clockFont);
 
     clampClockIntoView();
 
@@ -261,9 +386,8 @@
 
     const bg = $('#wallpaper');
     bg.style.backgroundColor = s.theme === 'light' ? '#efe9f2' : '#141418';
-    bg.style.backgroundImage = t.wallpaperSrc
-      ? `url("${resolveSrc(t.wallpaperSrc).replace(/"/g, '%22')}")`
-      : 'none';
+    paintWallpaper(t.wallpaperSrc || '', s.theme);
+    refreshGlass();
 
     document.body.classList.toggle('private', !!ui.private);
     document.body.classList.toggle('selecting', ui.selecting);
@@ -761,13 +885,24 @@
     a.dataset.linkId = l.id;
     if (st.settings.openInNewTab) { a.target = '_blank'; a.rel = 'noopener'; }
 
-    const iconHtml = `<img class="link-icon" src="${esc(faviconUrl(l.url))}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="link-fallback" style="display:none;background:${colorFor(hostOf(l.url) || l.title)}">${esc((l.title || 'L').trim().charAt(0))}</span>`;
+    const iconHtml = `<img class="link-icon" src="${esc(faviconUrl(l.url))}" alt=""><span class="link-fallback" style="display:none;background:${colorFor(hostOf(l.url) || l.title)}">${esc((l.title || 'L').trim().charAt(0))}</span>`;
 
     const descHtml = (st.settings.showDescriptions && l.description)
       ? `<div class="link-desc">${esc(l.description)}</div>` : '';
 
     a.innerHTML =
       `<span class="link-check">${I.svg('check', 12)}</span>${iconHtml}<span class="link-body"><div class="link-title">${esc(l.title || l.url)}</div>${descHtml}</span><span class="link-tools"><button class="icon-btn" data-act="edit" title="Edit">${I.svg('pencil', 14)}</button><button class="icon-btn" data-act="del" title="Remove">${I.svg('trash', 14)}</button></span>`;
+
+    // Has to be a listener: Chrome blocks inline onerror code in extensions.
+    const icon = a.querySelector('.link-icon');
+    const showLetter = () => {
+      icon.style.display = 'none';
+      icon.nextElementSibling.style.display = 'grid';
+    };
+    icon.addEventListener('error', showLetter);
+    icon.addEventListener('load', async () => {
+      if (icon.naturalWidth === 16 && await isGlobe(icon.src)) { showLetter(); }
+    });
 
     a.addEventListener('click', e => {
       if (e.target.closest('[data-act]')) { e.preventDefault(); return; }
@@ -1274,6 +1409,38 @@
     );
   }
 
+  async function exportBackup(btn) {
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Preparing...';
+    try {
+      const missing = await Backup.download();
+      toast(missing
+        ? `Backup downloaded, but ${missing} wallpaper image${missing > 1 ? 's' : ''} could not be included`
+        : 'Backup downloaded', !!missing);
+    } catch {
+      toast('The backup could not be created', true);
+    }
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+
+  async function importBackup(input, done) {
+    const file = input.files[0];
+    if (!file) { return; }
+    input.value = '';
+    toast('Importing...');
+    try {
+      const removed = await Backup.restore(file);
+      done();
+      toast(removed
+        ? `Data imported. ${removed} wallpaper${removed > 1 ? 's' : ''} no longer online ${removed > 1 ? 'were' : 'was'} left out`
+        : 'Data imported');
+    } catch {
+      toast('That file is not a Bookmarkle backup', true);
+    }
+  }
+
   function showDataPanel() {
     openModal(
       '<div class="modal">' +
@@ -1298,32 +1465,10 @@
       '<div class="modal-actions"><button class="btn" data-close>Close</button></div>' +
       '</div>',
       root => {
-        $('#dx-export', root).addEventListener('click', () => {
-          const blob = new Blob([Store.exportData()], { type: 'application/json' });
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = `bookmarkle-backup-${new Date().toISOString().slice(0, 10)}.json`;
-          a.click();
-          setTimeout(() => { URL.revokeObjectURL(a.href); }, 4000);
-          toast('Backup downloaded');
-        });
+        $('#dx-export', root).addEventListener('click', function () { exportBackup(this); });
         const file = $('#dx-file', root);
         $('#dx-import', root).addEventListener('click', () => { file.click(); });
-        file.addEventListener('change', () => {
-          const f = file.files[0];
-          if (!f) { return; }
-          const fr = new FileReader();
-          fr.onload = () => {
-            try {
-              Store.importData(fr.result);
-              closeModal();
-              toast('Data imported');
-            } catch {
-              toast('That file could not be read', true);
-            }
-          };
-          fr.readAsText(f);
-        });
+        file.addEventListener('change', () => { importBackup(file, closeModal); });
         $('#dx-tabs', root).addEventListener('click', () => {
           saveAllTabs();
           closeModal();
@@ -1389,10 +1534,15 @@
   let catalogData = null;
 
   function ensureCatalog() {
-    if (catalogData) { return Promise.resolve(catalogData); }
-    return Catalog.loadAll().then(d => {
-      catalogData = d;
-      return d;
+    // After a failed load, the next opening of the panel tries again.
+    if (catalogData && !catalogData.error) { return Promise.resolve(catalogData); }
+    return Catalog.loadBuiltin().then(builtin => {
+      catalogData ||= { builtin, remote: [], error: null };
+      Catalog.loadAll().then(d => {
+        catalogData = d;
+        if (ui.wpOpen) { renderWallpaperPanel(); }
+      });
+      return catalogData;
     });
   }
 
@@ -1411,7 +1561,7 @@
     const out = [];
     if (user.length) { out.push({ key: 'yours', label: 'Your Wallpapers', items: user, editable: true }); }
     if (builtin.length) { out.push({ key: 'builtin', label: 'Starter Wallpapers', items: builtin, editable: false }); }
-    if (gallery.length) { out.push({ key: 'gallery', label: 'From the Gallery', items: gallery, editable: false }); }
+    if (gallery.length) { out.push({ key: 'gallery', label: 'More Wallpapers', items: gallery, editable: false }); }
     return out;
   }
 
@@ -1462,6 +1612,7 @@
         const name = document.createElement('div');
         name.className = 'wp-name';
         name.textContent = w.name;
+        name.title = w.name;
         card.appendChild(name);
 
         const tools = document.createElement('div');
@@ -1507,7 +1658,7 @@
       const warn = document.createElement('div');
       warn.className = 'row-sub';
       warn.style.padding = '10px 0 4px';
-      warn.textContent = 'Gallery unavailable offline - starter wallpapers still work.';
+      warn.textContent = 'More wallpapers could not be loaded - starter wallpapers still work.';
       host.appendChild(warn);
     }
   }
@@ -1524,13 +1675,8 @@
   }
 
   function downloadWallpaper(w) {
-    const a = document.createElement('a');
-    a.href = resolveSrc(w.src);
-    a.download = `${String(w.name || 'wallpaper').replace(/\s+/g, '-').toLowerCase()}.jpg`;
-    a.target = '_blank';
-    a.rel = 'noopener';
-    a.click();
     toast(`Downloading ${w.name}`);
+    Catalog.saveFile(w).catch(() => { toast('Could not download that wallpaper', true); });
   }
 
   const MAX_UPLOAD_MB = 100;
@@ -1545,11 +1691,12 @@
     const fr = new FileReader();
     fr.onload = () => {
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         const pal = ColorUtil.fromImage(img);
         const wp = Store.addUserWallpaper({
           name: file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'My Wallpaper',
-          src: fr.result,
+          src: await Store.storeImage(fr.result),
+          thumb: await Store.makeThumb(fr.result),
           source: 'upload',
           isLight: pal.isLight,
           style: {
@@ -1768,31 +1915,14 @@
 
     const ex = $('#set-export', host);
     if (ex) {
-      ex.addEventListener('click', () => {
-        const blob = new Blob([Store.exportData()], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `bookmarkle-backup-${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        setTimeout(() => { URL.revokeObjectURL(a.href); }, 4000);
-        toast('Backup downloaded');
-      });
+      ex.addEventListener('click', () => { exportBackup(ex); });
     }
 
     const imp = $('#set-import', host);
     const f = $('#set-file', host);
     if (imp && f) {
       imp.addEventListener('click', () => { f.click(); });
-      f.addEventListener('change', () => {
-        const file = f.files[0];
-        if (!file) { return; }
-        const fr = new FileReader();
-        fr.onload = () => {
-          try { Store.importData(fr.result); renderSettings(); toast('Data imported'); }
-          catch { toast('That file could not be read', true); }
-        };
-        fr.readAsText(file);
-      });
+      f.addEventListener('change', () => { importBackup(f, renderSettings); });
     }
 
     const rs = $('#set-reset', host);
@@ -1836,8 +1966,9 @@
     }
   }
 
-  function render() {
+  function render(_, scope) {
     applyTheme();
+    if (scope === 'style') { return; }
     renderPages();
     renderGrid();
     renderSelectBar();
@@ -1968,7 +2099,10 @@
       ui.wpOpen = !ui.wpOpen;
       $('#wp-panel').classList.toggle('open', ui.wpOpen);
       $('#wallpaper-btn').classList.toggle('on', ui.wpOpen);
-      if (ui.wpOpen) { renderWallpaperPanel(); }
+      if (ui.wpOpen) {
+        renderWallpaperPanel();
+        if (catalogData?.error) { ensureCatalog(); }
+      }
     });
     document.addEventListener('mousedown', e => {
       if (!ui.wpOpen) { return; }
@@ -2125,7 +2259,7 @@
     }
 
     let squeeze = parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue('--clock-squeeze')
+      cs.getPropertyValue('--clock-squeeze')
     );
     if (!isFinite(squeeze) || squeeze <= 0) { squeeze = 1; }
     if (squeeze !== 1) {
@@ -2502,12 +2636,12 @@
       };
     }
 
-    function commitPosition(left, top) {
-      const box = host.getBoundingClientRect();
-      const vw = window.innerWidth;
+    function commitPosition(left, top, size) {
+      const box = size?.box || host.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth; // without the scrollbar, like the CSS
       const vh = window.innerHeight;
 
-      const ins = frameInsets();
+      const ins = size?.ins || frameInsets();
       const x = clamp(left, -ins.left, Math.max(-ins.left, vw - box.width + ins.right));
       const y = clamp(top, -ins.top, Math.max(-ins.top, vh - box.height + ins.bottom));
       const midX = x + box.width / 2;
@@ -2527,14 +2661,19 @@
         clockAnchorX: anchorX, clockAnchorY: anchorY,
         clockOffsetX: offsetX, clockOffsetY: offsetY
       };
-      writeClockPosition(document.documentElement, at);
+      if (size) {
+        // While dragging, the finished clock is only slid along, not drawn again.
+        host.style.translate = `${Math.round(x - box.left)}px ${Math.round(y - box.top)}px`;
+      } else {
+        writeClockPosition(host, at);
+      }
       return at;
     }
 
     host.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target === gripV || e.target === gripH) { return; }
       const box = host.getBoundingClientRect();
-      drag = { kind: 'move', dx: e.clientX - box.left, dy: e.clientY - box.top, moved: false };
+      drag = { kind: 'move', dx: e.clientX - box.left, dy: e.clientY - box.top, moved: false, size: { box, ins: frameInsets() } };
       host.setPointerCapture(e.pointerId);
       host.classList.add('dragging');
       document.body.classList.add('clock-dragging');
@@ -2562,40 +2701,48 @@
     startResize(gripV, 'stretch');
     startResize(gripH, 'scale');
 
+    // The mouse reports far more often than the screen draws, so moves wait for the next frame.
+    let lastMove = null;
+
     function onMove(e) {
       if (!drag) { return; }
+      if (!lastMove) { requestAnimationFrame(applyMove); }
+      lastMove = { clientX: e.clientX, clientY: e.clientY };
+    }
+
+    function applyMove() {
+      const e = lastMove;
+      lastMove = null;
+      if (!drag || !e) { return; }
       if (drag.kind === 'move') {
         drag.moved = true;
-        drag.last = commitPosition(e.clientX - drag.dx, e.clientY - drag.dy);
+        drag.last = commitPosition(e.clientX - drag.dx, e.clientY - drag.dy, drag.size);
         return;
       }
       const c = centre();
       if (drag.kind === 'stretch') {
         drag.value = clamp(drag.base * (Math.abs(e.clientY - c.y) / drag.from),
           CLOCK_MIN_STRETCH, CLOCK_MAX_STRETCH);
-        document.documentElement.style.setProperty('--clock-stretch', drag.value);
-        writeClockAxes(document.documentElement, drag.value, Store.state.settings.clockFont);
+        host.style.setProperty('--clock-stretch', drag.value);
+        writeClockAxes(host, drag.value, Store.state.settings.clockFont);
         refreshClockGlass();
       } else {
         drag.value = clamp(drag.base * (Math.abs(e.clientX - c.x) / drag.from),
           CLOCK_MIN_SCALE, CLOCK_MAX_SCALE);
-        document.documentElement.style.setProperty('--clock-scale', drag.value);
+        host.style.setProperty('--clock-scale', drag.value);
 
         refreshClockGlass();
       }
     }
 
-    function saveAt(at) {
-      Store.setSetting('clockAnchorX', at.clockAnchorX);
-      Store.setSetting('clockAnchorY', at.clockAnchorY);
-      Store.setSetting('clockOffsetX', at.clockOffsetX);
-      Store.setSetting('clockOffsetY', at.clockOffsetY);
-    }
+    function saveAt(at) { Store.setSettings(at); }
 
     function onUp() {
       if (!drag) { return; }
+      applyMove();
 
       if (drag.kind === 'move') {
+        host.style.translate = '';
         if (drag.moved && drag.last) { saveAt(drag.last); }
       } else if (typeof drag.value === 'number') {
         Store.setSetting(drag.kind === 'stretch' ? 'clockStretch' : 'clockScale', drag.value);
@@ -2653,6 +2800,11 @@
     }
 
     window.addEventListener('resize', clampClockIntoView);
+    let resized = 0;
+    window.addEventListener('resize', () => {
+      clearTimeout(resized);
+      resized = setTimeout(refreshGlass, 150);
+    });
     clampClockIntoView();
   }
 

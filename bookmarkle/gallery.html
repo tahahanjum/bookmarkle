@@ -5,48 +5,56 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bookmarkle Wallpaper Gallery</title>
   <link rel="icon" href="icons/icon48.png">
+  <link rel="preconnect" href="https://wallhaven.cc" crossorigin>
+  <link rel="preconnect" href="https://th.wallhaven.cc">
+  <link rel="preconnect" href="https://wallpapercave.com">
+  <link rel="preconnect" href="https://fastly.picsum.photos">
   <link rel="stylesheet" href="css/gallery.css">
 </head>
 <body>
-  <header class="g-header">
-    <div class="g-brand">
-      <img src="icons/icon128.png" alt="" width="34" height="34">
-      <span>Bookmarkle</span>
-    </div>
-    <a class="g-back" id="g-back" href="newtab.html">Back to my boards</a>
-  </header>
-
-  <div class="g-controls">
-    <div class="g-chips" id="g-chips"></div>
-
+  <header class="g-topbar">
     <div class="g-row">
+      <a class="g-brand" href="#/all">
+        <img src="icons/icon128.png" alt="" width="32" height="32">
+        <span>Bookmarkle</span>
+      </a>
+
+      <nav class="g-sites" id="g-sites" aria-label="Wallpaper sites"></nav>
+
+      <label class="g-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="g-search" type="search" placeholder="Search" aria-label="Search wallpapers" autocomplete="off" spellcheck="false">
+      </label>
+
+      <a class="g-back" id="g-back" href="newtab.html">Back to my boards</a>
+    </div>
+
+    <div class="g-row g-row-2">
+      <nav class="g-chips" id="g-chips" aria-label="Categories"></nav>
       <div class="g-seg" id="g-theme">
         <button data-theme="both" class="active">Both</button>
         <button data-theme="dark">Dark</button>
         <button data-theme="light">Light</button>
       </div>
 
-      <div class="g-spacer"></div>
+      <button class="g-shuffle" id="g-shuffle" title="Show a new random mix">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c2 0 3.3 1 4.5 2.7l2 4.6c1.2 1.7 2.5 2.7 4.5 2.7H21"/><path d="M3 17h3.5c2 0 3.3-1 4.5-2.7"/><path d="M13 9.7C14.2 8 15.5 7 17.5 7H21"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>
+        Shuffle
+      </button>
 
-      <label class="g-search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-        <input id="g-search" type="search" placeholder="Search wallpapers" autocomplete="off" spellcheck="false">
-      </label>
-
-      <div class="g-sort">
+      <label class="g-sort">
         <span>Sort</span>
-        <select id="g-sort">
-          <option value="recent">Recent</option>
-          <option value="popular">Popular</option>
-          <option value="old">Oldest</option>
-        </select>
-      </div>
+        <select id="g-sort"></select>
+      </label>
     </div>
+  </header>
+
+  <div class="g-heading">
+    <h1 id="g-title">Everything</h1>
   </div>
 
   <main class="g-grid" id="g-grid"></main>
-  <div class="g-status" id="g-status">Loading wallpapers...</div>
-  <div id="g-sentinel"></div>
+  <div class="g-status" id="g-status" role="status">Loading wallpapers...</div>
 
   <footer class="g-footer">&copy; All Rights Reserved &mdash; BookMarkle</footer>
 
@@ -71,6 +79,7 @@
       <div class="g-viewer-actions">
         <button class="g-btn g-btn-primary" id="g-viewer-add">Add to BookMarkle</button>
         <button class="g-btn" id="g-viewer-download">Download</button>
+        <a class="g-btn" id="g-viewer-source" target="_blank" rel="noopener noreferrer">View source</a>
       </div>
     </div>
   </div>
@@ -79,6 +88,8 @@
 
   <script src="js/color.js"></script>
   <script src="js/catalog.js"></script>
+  <script src="js/originals.js"></script>
+  <script src="js/sources.js"></script>
   <script src="js/store.js"></script>
   <script src="js/gallery.js"></script>
 </body>

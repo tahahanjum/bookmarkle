@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-520 -520 1040 1040">
+  <mask id="gaps" maskUnits="userSpaceOnUse" x="-520" y="-520" width="1040" height="1040">
+    <circle r="519" fill="#fff"/>
+    <circle r="214" fill="none" stroke="#000" stroke-width="52"/>
+    <path id="gap" d="M0-240H520V-200H0Z"/>
+    <use href="#gap" transform="rotate(120)"/>
+    <use href="#gap" transform="rotate(240)"/>
+  </mask>
+  <circle r="519" fill="#7b7a7e" mask="url(#gaps)"/>
+</svg>

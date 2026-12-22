@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "BookMarkle | Bookmark Manager",
   "short_name": "Bookmarkle",
-  "version": "1.4.8",
+  "version": "1.5.0",
   "minimum_chrome_version": "119",
   "description": "Turn your new tab into beautiful boards of bookmarks, with wallpapers that theme the whole page.",
   "permissions": [
@@ -12,7 +12,14 @@
     "bookmarks"
   ],
   "host_permissions": [
-    "https://suggestqueries.google.com/*"
+    "https://suggestqueries.google.com/*",
+    "https://wallpapercave.com/*",
+    "https://t1.gstatic.com/*",
+    "https://*.wallhaven.cc/*",
+    "https://images-api.nasa.gov/*",
+    "https://images-assets.nasa.gov/*",
+    "https://picsum.photos/*",
+    "https://fastly.picsum.photos/*"
   ],
   "optional_host_permissions": [
     "<all_urls>"

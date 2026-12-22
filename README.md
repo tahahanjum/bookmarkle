@@ -45,7 +45,7 @@ A fresh install is empty — one page called **Home** and nothing else.
    title is fetched for you; adjust it, optionally add a description, click **Add Link**
    again.
 3. **Bottom-left image button** → pick a wallpaper. **More Wallpapers** opens a gallery
-   of about a thousand more.
+   with hundreds of thousands more.
 
 Everything else is drag-and-drop: boards move between columns, bookmarks move between
 boards, and dropping a board onto a page tab moves it to that page.
@@ -57,7 +57,8 @@ boards, and dropping a board onto a page tab moves it to that page.
 - **Pages** — separate workspaces of boards. Hover a page tab for Rename / Share / Delete.
 - **Boards and bookmarks** — auto-fetched titles, optional descriptions, favicons,
   drag-and-drop everywhere.
-- **Wallpapers** — 23 bundled (default: **Final Rest**), plus a built-in gallery of ~1000 more. The accent colour
+- **Wallpapers** — 23 bundled (default: **Final Rest**), plus an online gallery of desktop wallpapers
+  (anime, nature, games, cars, space, photos and more) with search, sorting and Shuffle. The accent colour
   is derived from whatever wallpaper you pick. Dark and Light each remember their own.
 - **Search** — press `/` or `Ctrl+K`.
 - **Languages** — the settings and the toolbar popup are translated into 17 languages
@@ -69,7 +70,7 @@ boards, and dropping a board onto a page tab moves it to that page.
 - **Trash** — deleted bookmarks, boards and pages can be restored.
 - **Quick save** — `Ctrl+Shift+Y` saves the page you're on. The toolbar icon can also
   save every tab in the window at once.
-- **Export / import** — back everything up as a JSON file, or move it to another machine.
+- **Export / import** — back everything up as a JSON file, wallpaper images included, or move it to another machine.
 
 Full documentation is in [`bookmarkle/README.md`](bookmarkle/README.md).
 
@@ -96,10 +97,12 @@ Full documentation is in [`bookmarkle/README.md`](bookmarkle/README.md).
   - fetching the **title** of a URL you are adding. That needs access to the
     site, which Chrome asks for once, the first time; say no and bookmarks are
     named from their address instead;
-  - loading **favicons** from `google.com/s2/favicons`;
-  - loading **wallpaper images** when you open the gallery or apply one;
+  - loading **favicons** from Google's icon service (`t1.gstatic.com`);
+  - loading **wallpapers** from Wallhaven, Wallpaper Cave, NASA and Picsum (Unsplash photos) when
+    you open the gallery or the wallpaper panel, or apply one. What you type in the gallery's
+    search is sent to those sites;
   - fetching **search suggestions** from Google as you type in the search bar.
-- The search bar is the one place where what you type leaves your machine. Typing sends
+- What you type in the new tab's search bar also leaves your machine. Typing sends
   the query to Google to get suggestions back, the same as typing in the address bar
   does. Nothing is sent until you type, and nothing about your bookmarks is included.
 - No update checks. The extension never phones home to see whether a newer version
@@ -126,10 +129,10 @@ other one, or keep both and switch between them at `chrome://extensions`.
 
 ## Notes
 
-The wallpaper gallery streams images from the public LumiList wallpaper catalog. Those
-images are not redistributed in this repository — they load from their own host, only when
+The wallpaper gallery streams images from Wallhaven, Wallpaper Cave, NASA and Unsplash (through
+Picsum). Those images are not redistributed in this repository — they load from their own host, only when
 you ask for them. 22 of the bundled wallpapers are gradients created by the build script;
-the default one, **Final Rest**, is a photograph from that catalog, included so the default
+the default one, **Final Rest**, is a photograph from the former LumiList catalog, included so the default
 works offline.
 
 ## Licence

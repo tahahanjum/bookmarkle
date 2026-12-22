@@ -97,6 +97,12 @@
   const listeners = [];
   let saveTimer = null;
 
+  // Bundled images are kept as plain paths, since the extension's own address
+  // differs between installs.
+  function portableSrc(src) {
+    return String(src || '').replace(/^chrome-extension:\/\/[^/]+\/(?=wallpapers\/)/, '');
+  }
+
   function migrate(data) {
     if (!data || typeof data !== 'object') { return seed(); }
     if (!Array.isArray(data.pages) || !data.pages.length) { return seed(); }
@@ -121,10 +127,12 @@
         t.wallpaperSrc = d.wallpaperSrc;
         t.wallpaperName = d.wallpaperName;
       }
+      t.wallpaperSrc = portableSrc(t.wallpaperSrc);
       data.themes[mode] = t;
     });
     data.wallpapers = data.wallpapers || {};
     data.wallpapers.user = (data.wallpapers.user || []).filter(w => w && w.src);
+    data.wallpapers.user.forEach(w => { w.src = portableSrc(w.src); });
     data.trash = data.trash || [];
     data.pages.forEach(p => {
       if (!Array.isArray(p.columns)) { p.columns = emptyColumns(); }
@@ -142,11 +150,76 @@
     return data;
   }
 
+  // Uploaded pictures can be many megabytes. Each is stored once under its own key
+  // and the saved data only points to it, so small changes stay quick to save.
+  const STORED = 'stored:';
+  const IMAGE_KEY = 'bookmarkle:image:';
+
+  async function storeImage(dataUrl) {
+    const id = uid();
+    await chrome.storage.local.set({ [IMAGE_KEY + id]: dataUrl });
+    return STORED + id;
+  }
+
+  // Returns the picture as a data URL.
+  async function readImage(src) {
+    const key = IMAGE_KEY + src.slice(STORED.length);
+    const data = (await chrome.storage.local.get(key))[key];
+    if (!data) { throw new Error('image is missing'); }
+    return data;
+  }
+
+  async function makeThumb(src) {
+    try {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = 480;
+      c.height = Math.max(1, Math.round(480 * img.naturalHeight / img.naturalWidth));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.82);
+    } catch { return null; }
+  }
+
+  // Moves pictures that are still inside the saved data out to their own keys.
+  async function moveImagesOut(data) {
+    const boxes = data.wallpapers.user.map(w => [w, 'src'])
+      .concat(Object.values(data.themes).map(t => [t, 'wallpaperSrc']));
+    const moved = new Map();
+    for (const [box, key] of boxes) {
+      const src = box[key];
+      if (!/^data:/.test(src || '')) { continue; }
+      try {
+        if (!moved.has(src)) { moved.set(src, await storeImage(src)); }
+      } catch { continue; /* stays where it is */ }
+      if (key === 'src') { box.thumb = await makeThumb(src) || box.thumb || null; }
+      box[key] = moved.get(src);
+    }
+    return moved.size > 0;
+  }
+
+  // Removes pictures nothing points to. New ones are spared: another tab may be adding them.
+  async function dropUnusedImages() {
+    if (!chrome.storage.local.getKeys) { return; }
+    const used = new Set(state.wallpapers.user.map(w => w.src)
+      .concat(Object.values(state.themes).map(t => t.wallpaperSrc)));
+    const old = (await chrome.storage.local.getKeys()).filter(k => {
+      if (!k.startsWith(IMAGE_KEY)) { return false; }
+      const id = k.slice(IMAGE_KEY.length);
+      return !used.has(STORED + id) && Date.now() - parseInt(id.slice(0, 8), 36) > 86400000;
+    });
+    if (old.length) { await chrome.storage.local.remove(old); }
+  }
+
   async function load() {
     const res = await chrome.storage.local.get(KEY);
     state = migrate(res && res[KEY]);
     myRev = state.rev || 0;
     watchStorage();
+    // Only does something once, for data saved by older versions. The page need not wait.
+    moveImagesOut(state).then(moved => { if (moved) { persist(); } });
+    setTimeout(() => { dropUnusedImages().catch(() => { /* next time */ }); }, 8000);
     return state;
   }
 
@@ -180,13 +253,14 @@
     });
   }
 
-  function emit() {
-    listeners.forEach(fn => { fn(state); });
+  function emit(scope) {
+    listeners.forEach(fn => { fn(state, scope); });
   }
 
-  function commit() {
+  // With the scope 'style' only colours and the clock are drawn again, not the boards.
+  function commit(scope) {
     persist();
-    emit();
+    emit(scope);
   }
 
   function activePage() {
@@ -418,8 +492,12 @@
   }
 
   function setSetting(key, value) {
-    state.settings[key] = value;
-    commit();
+    setSettings({ [key]: value });
+  }
+
+  function setSettings(patch) {
+    Object.assign(state.settings, patch);
+    commit(Object.keys(patch).every(k => k.startsWith('clock')) ? 'style' : undefined);
   }
 
   function setTheme(mode) {
@@ -429,7 +507,7 @@
 
   function updateThemeStyle(patch) {
     Object.assign(state.themes[state.settings.theme], patch);
-    commit();
+    commit('style');
   }
 
   function addUserWallpaper(wp) {
@@ -441,6 +519,7 @@
       sourceId: wp.sourceId || null,
       name: wp.name || 'My Wallpaper',
       src: wp.src,
+      thumb: wp.thumb || null,
       builtin: false,
       source: wp.source || 'upload',
       isLight: !!wp.isLight,
@@ -470,6 +549,7 @@
     const t = state.themes[target];
     t.wallpaperId = wp.id;
     t.wallpaperSrc = wp.src;
+    delete t.wallpaperThumb;
     t.wallpaperName = wp.name || '';
     if (wp.style) {
       if (wp.style.primary) { t.primary = wp.style.primary; }
@@ -481,13 +561,10 @@
     return t;
   }
 
-  function exportData() {
-    return JSON.stringify(state, null, 2);
-  }
-
-  function importData(json) {
-    const parsed = JSON.parse(json);
-    state = migrate(parsed);
+  async function importData(data) {
+    const next = migrate(data);
+    await moveImagesOut(next);
+    state = next;
     commit();
     return state;
   }
@@ -538,8 +615,11 @@
     updateUserWallpaper,
     wallpaperById,
     applyWallpaperToTheme,
-    exportData,
     importData,
+    storeImage,
+    readImage,
+    makeThumb,
+    setSettings,
     resetAll
   };
 })(typeof window !== 'undefined' ? window : globalThis);

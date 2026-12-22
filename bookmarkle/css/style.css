@@ -73,6 +73,8 @@ body {
   background-repeat: no-repeat;
   z-index: -2;
   transition: opacity 0.35s ease;
+  /* Its own layer, so the large picture is not redrawn when something above it changes. */
+  will-change: transform;
 }
 
 #wallpaper-tint {
@@ -244,6 +246,8 @@ html[data-clock-edit="1"] #clock.dragging #clock-hit { cursor: grabbing; }
 
 .topbar-spacer { display: none; }
 
+#clock.dragging { will-change: translate; }
+
 html[data-clock="0"] #clock { display: none; }
 
 #clock-time {
@@ -408,7 +412,7 @@ html[data-compact="1"] #clock-time { font-size: calc(69px * var(--clock-scale, 1
   -webkit-backdrop-filter: var(--board-filter);
   transition: background 0.18s;
 }
-.page-pill.active { border-color: transparent; background: var(--primary); }
+.page-pill.active { border-color: transparent; background: var(--primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .page-pill.active .page-tab { color: var(--on-primary); }
 .page-pill.drag-over { outline: 2px dashed var(--primary); outline-offset: 2px; }
 
@@ -503,6 +507,13 @@ html[data-mode="light"] .page-pill.active { background: var(--primary); }
   transition: box-shadow 0.2s, transform 0.14s, opacity 0.14s;
   position: relative;
 }
+/* js/app.js blurs the wallpaper once; private mode has a filter that would misplace it. */
+html[data-glass="1"] body:not(.private) .board {
+  background: linear-gradient(var(--board-bg), var(--board-bg)), var(--glass) 0 0 / 100% 100% no-repeat fixed;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  isolation: isolate;
+}
 html[data-compact="1"] .board { padding: 13px 16px 12px; }
 
 .board.dragging { opacity: 0.35; }
@@ -544,7 +555,6 @@ html[data-compact="1"] .board { padding: 13px 16px 12px; }
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.15s;
 }
 .board:hover .board-actions,
 .board.menu-open .board-actions,
@@ -562,7 +572,6 @@ html[data-compact="1"] .board { padding: 13px 16px 12px; }
   display: grid;
   place-items: center;
   color: var(--text-dim);
-  transition: background 0.15s, color 0.15s;
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 .icon-btn svg { width: 17px; height: 17px; }
@@ -587,7 +596,6 @@ html[data-compact="1"] .board-rule { margin: 8px 0 4px; }
   border-radius: 9px;
   color: var(--text);
   text-decoration: none;
-  transition: background 0.13s;
   position: relative;
 }
 .link:hover { background: var(--hover); }
@@ -653,7 +661,6 @@ body.private .board:hover { filter: none; }
   display: flex;
   gap: 1px;
   opacity: 0;
-  transition: opacity 0.14s;
 }
 .link:hover .link-tools { opacity: 1; }
 .link-tools .icon-btn { width: 26px; height: 26px; }
@@ -700,7 +707,7 @@ body.selecting .link-tools { display: none; }
   color: var(--text-dim);
   border-radius: 6px;
   opacity: 0;
-  transition: opacity 0.15s, transform 0.2s, color 0.15s;
+  transition: transform 0.2s;
 }
 .board:hover .board-collapse,
 .board.collapsed .board-collapse { opacity: 1; }
@@ -1139,7 +1146,7 @@ mark { background: var(--primary); color: #fff; border-radius: 3px; padding: 0 2
 }
 .seg button.active { background: var(--primary); color: var(--on-primary); border-color: transparent; }
 
-.wp-scroll { overflow-y: auto; padding: 0 20px; flex: 1; }
+.wp-scroll { overflow: hidden auto; padding: 0 20px; flex: 1; }
 
 .wp-section-head {
   display: flex;
@@ -1172,7 +1179,7 @@ mark { background: var(--primary); color: #fff; border-radius: 3px; padding: 0 2
 
 .wp-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   padding-bottom: 6px;
 }
