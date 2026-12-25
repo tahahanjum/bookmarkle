@@ -38,7 +38,9 @@
       }
     });
 
-    const jobs = users.map(w => ({ box: w, key: 'src' }))
+    // Deleted uploads exist nowhere else, so they go along too; the rest stay links.
+    const trashed = data.trash.filter(t => t.kind === 'wallpaper' && /^stored:/.test(t.payload?.src)).map(t => t.payload);
+    const jobs = users.concat(trashed).map(w => ({ box: w, key: 'src' }))
       .concat(themes.map(t => ({ box: t, key: 'wallpaperSrc' })))
       .filter(j => /^(https?|stored):/.test(j.box[j.key]));
     let missing = 0;

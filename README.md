@@ -67,10 +67,11 @@ boards, and dropping a board onto a page tab moves it to that page.
   right-to-left). Pick one under Settings > Language, or leave it on Automatic to follow
   your browser.
 - **Privacy blur** — blurs every board until you hover one; handy when sharing a screen.
-- **Trash** — deleted bookmarks, boards and pages can be restored.
+- **Trash** — deleted bookmarks, boards, pages and wallpapers can be restored.
 - **Quick save** — `Ctrl+Shift+Y` saves the page you're on. The toolbar icon can also
   save every tab in the window at once.
 - **Export / import** — back everything up as a JSON file, wallpaper images included, or move it to another machine.
+  Picked the wrong file? **Undo last import** brings your previous setup back.
 
 Full documentation is in [`bookmarkle/README.md`](bookmarkle/README.md).
 

@@ -173,17 +173,24 @@
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
   }
 
-  function toast(msg, isErr) {
+  function toast(msg, isErr, action) {
     const host = $('#toasts');
     const el = document.createElement('div');
     el.className = `toast${isErr ? ' err' : ''}`;
     el.textContent = msg;
+    if (action) {
+      const b = document.createElement('button');
+      b.className = 'toast-action';
+      b.textContent = action.label;
+      b.addEventListener('click', () => { el.remove(); action.fn(); });
+      el.appendChild(b);
+    }
     host.appendChild(el);
     setTimeout(() => {
       el.style.transition = 'opacity .3s';
       el.style.opacity = '0';
       setTimeout(() => { el.remove(); }, 320);
-    }, 2600);
+    }, action ? 12000 : 2600);
   }
 
   const TITLE_ACCESS = { origins: ['<all_urls>'] };
@@ -1373,14 +1380,20 @@
     sel.value = current;
   }
 
+  function trashPicture(t) {
+    if (t.kind !== 'wallpaper') { return ''; }
+    const src = t.payload.thumb || t.payload.src;
+    return /^stored:/.test(src) ? '' : `<img class="li-thumb" src="${esc(resolveSrc(src))}" alt="">`;
+  }
+
   function showTrash() {
     const st = Store.state;
     const body = st.trash.length
-      ? st.trash.map(t => `<div class="list-item" data-id="${t.id}"><span class="tag">${t.kind}</span><div class="li-body"><div class="li-title">${esc(t.label || '(untitled)')}</div><div class="li-sub">${new Date(t.at).toLocaleString()}</div></div><button class="icon-btn" data-restore="${t.id}" title="Restore">${I.svg('restore', 16)}</button><button class="icon-btn" data-purge="${t.id}" title="Delete forever">${I.svg('trash', 16)}</button></div>`).join('')
+      ? st.trash.map(t => `<div class="list-item" data-id="${t.id}"><span class="tag">${t.kind}</span>${trashPicture(t)}<div class="li-body"><div class="li-title">${esc(t.label || '(untitled)')}</div><div class="li-sub">${new Date(t.at).toLocaleString()}</div></div><button class="icon-btn" data-restore="${t.id}" title="Restore">${I.svg('restore', 16)}</button><button class="icon-btn" data-purge="${t.id}" title="Delete forever">${I.svg('trash', 16)}</button></div>`).join('')
       : '<div class="empty-state">Trash is empty.</div>';
 
     openModal(
-      `<div class="modal"><h2>Trash</h2><div class="row-sub" style="margin-bottom:16px">Deleted bookmarks, boards and pages are kept here until you clear them.</div><div style="max-height:44vh;overflow:auto">${body}</div><div class="modal-actions">${st.trash.length ? '<button class="btn btn-danger" id="tr-empty" style="margin-right:auto">Empty Trash</button>' : ''}<button class="btn btn-primary" data-close style="flex:0 0 auto">Done</button></div></div>`,
+      `<div class="modal"><h2>Trash</h2><div class="row-sub" style="margin-bottom:16px">Deleted bookmarks, boards, pages and wallpapers are kept here until you clear them.</div><div style="max-height:44vh;overflow:auto">${body}</div><div class="modal-actions">${st.trash.length ? '<button class="btn btn-danger" id="tr-empty" style="margin-right:auto">Empty Trash</button>' : ''}<button class="btn btn-primary" data-close style="flex:0 0 auto">Done</button></div></div>`,
       root => {
         root.querySelectorAll('[data-restore]').forEach(b => {
           b.addEventListener('click', () => {
@@ -1435,10 +1448,31 @@
       done();
       toast(removed
         ? `Data imported. ${removed} wallpaper${removed > 1 ? 's' : ''} no longer online ${removed > 1 ? 'were' : 'was'} left out`
-        : 'Data imported');
-    } catch {
-      toast('That file is not a Bookmarkle backup', true);
+        : 'Data imported', false, { label: I18n.t('account.undoBtn'), fn() { swapImport(done); } });
+    } catch (err) {
+      toast(err.unsafe ? 'Nothing was imported: your current setup could not be kept safe' : 'That file is not a Bookmarkle backup', true);
     }
+  }
+
+  async function swapImport(done) {
+    try {
+      const info = await Store.importInfo();
+      if (!info || !await Store.undoImport()) { return; }
+      done();
+      toast(info.undone ? 'Import is back' : 'Import undone. Your previous setup is back');
+    } catch { toast('That did not work. Nothing was changed', true); }
+  }
+
+  // The row stays hidden until there is an import to undo.
+  async function setupUndoRow(row, done) {
+    const info = await Store.importInfo().catch(() => null);
+    if (!info) { return; }
+    row.hidden = false;
+    $('.row-title', row).textContent = I18n.t(info.undone ? 'account.redoImport' : 'account.undoImport');
+    $('.row-sub', row).textContent = I18n.t('account.undoSub', { date: new Date(info.at).toLocaleString() });
+    const b = $('button', row);
+    b.textContent = I18n.t(info.undone ? 'account.redoBtn' : 'account.undoBtn');
+    b.addEventListener('click', () => { b.disabled = true; swapImport(done); });
   }
 
   function showDataPanel() {
@@ -1455,7 +1489,7 @@
       '<div class="row-text"><div class="row-title">Import</div>' +
       '<div class="row-sub">Replace everything with a previously exported file.</div></div>' +
       '<button class="btn" id="dx-import" style="flex:0 0 auto">Choose file</button>' +
-      '</div></div>' +
+      '</div><div class="row undo-row" hidden><div class="row-text"><div class="row-title"></div><div class="row-sub"></div></div><button class="btn" style="flex:0 0 auto"></button></div></div>' +
       '<div class="group"><div class="row" style="border:0">' +
       '<div class="row-text"><div class="row-title">Save all open tabs</div>' +
       '<div class="row-sub">Adds every tab in this window to a new board.</div></div>' +
@@ -1469,6 +1503,7 @@
         const file = $('#dx-file', root);
         $('#dx-import', root).addEventListener('click', () => { file.click(); });
         file.addEventListener('change', () => { importBackup(file, closeModal); });
+        setupUndoRow($('.undo-row', root), closeModal);
         $('#dx-tabs', root).addEventListener('click', () => {
           saveAllTabs();
           closeModal();
@@ -1640,7 +1675,7 @@
           del.addEventListener('click', () => {
             Store.deleteUserWallpaper(w.id);
             if (t.wallpaperId === w.id) { resetThemeWallpaper(); }
-            toast('Wallpaper removed');
+            toast('Wallpaper moved to trash');
             renderWallpaperPanel();
           });
           tools.appendChild(del);
@@ -1854,7 +1889,7 @@
           c.forEach(b => { links += b.links.length; });
         });
       });
-      return `<h1>${I18n.t('account.h1')}</h1><div class="settings-rule"></div><div class="group"><div class="group-title">${I18n.t('account.device')}</div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.local')}</div><div class="row-sub">${I18n.t('account.localSub')}</div></div></div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.saved')}</div><div class="row-sub">${st.pages.length} ${I18n.t('account.pages')} &middot; ${boards} ${I18n.t('account.boards')} &middot; ${links} ${I18n.t('account.bookmarks')} &middot; ${st.wallpapers.user.length} ${I18n.t('account.wallpapers')}</div></div></div></div><div class="group"><div class="group-title">${I18n.t('account.data')}</div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.download')}</div><div class="row-sub">${I18n.t('account.downloadSub')}</div></div><button class="btn" id="set-export">${I18n.t('account.downloadBtn')}</button></div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.import')}</div><div class="row-sub">${I18n.t('account.importSub')}</div></div><button class="btn" id="set-import">${I18n.t('account.importBtn')}</button></div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.reset')}</div><div class="row-sub">${I18n.t('account.resetSub')}</div></div><button class="btn btn-danger" id="set-reset">${I18n.t('account.resetBtn')}</button></div></div><div class="group"><div class="group-title">${I18n.t('account.chrome')}</div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.chromeImport')}</div><div class="row-sub">${I18n.t('account.chromeSub')} ${I18n.t('account.chromeBoard', { board: CHROME_BOARD_TITLE })}</div></div><button class="btn" id="set-chrome-bm">${I18n.t('account.importBtn')}</button></div></div><input type="file" id="set-file" accept="application/json,.json" hidden>`;
+      return `<h1>${I18n.t('account.h1')}</h1><div class="settings-rule"></div><div class="group"><div class="group-title">${I18n.t('account.device')}</div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.local')}</div><div class="row-sub">${I18n.t('account.localSub')}</div></div></div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.saved')}</div><div class="row-sub">${st.pages.length} ${I18n.t('account.pages')} &middot; ${boards} ${I18n.t('account.boards')} &middot; ${links} ${I18n.t('account.bookmarks')} &middot; ${st.wallpapers.user.length} ${I18n.t('account.wallpapers')}</div></div></div></div><div class="group"><div class="group-title">${I18n.t('account.data')}</div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.download')}</div><div class="row-sub">${I18n.t('account.downloadSub')}</div></div><button class="btn" id="set-export">${I18n.t('account.downloadBtn')}</button></div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.import')}</div><div class="row-sub">${I18n.t('account.importSub')}</div></div><button class="btn" id="set-import">${I18n.t('account.importBtn')}</button></div><div class="row undo-row" hidden><div class="row-text"><div class="row-title"></div><div class="row-sub"></div></div><button class="btn"></button></div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.reset')}</div><div class="row-sub">${I18n.t('account.resetSub')}</div></div><button class="btn btn-danger" id="set-reset">${I18n.t('account.resetBtn')}</button></div></div><div class="group"><div class="group-title">${I18n.t('account.chrome')}</div><div class="row"><div class="row-text"><div class="row-title">${I18n.t('account.chromeImport')}</div><div class="row-sub">${I18n.t('account.chromeSub')} ${I18n.t('account.chromeBoard', { board: CHROME_BOARD_TITLE })}</div></div><button class="btn" id="set-chrome-bm">${I18n.t('account.importBtn')}</button></div></div><input type="file" id="set-file" accept="application/json,.json" hidden>`;
     }
 
     if (settingsTab === 'language') {
@@ -1923,6 +1958,7 @@
     if (imp && f) {
       imp.addEventListener('click', () => { f.click(); });
       f.addEventListener('change', () => { importBackup(f, renderSettings); });
+      setupUndoRow($('.undo-row', host), renderSettings);
     }
 
     const rs = $('#set-reset', host);

@@ -163,3 +163,5 @@ dev server (`/__title`), so titles match what the packaged extension fetches.
   so product sites keep their real icon (Drive stays Drive, Gmail stays Gmail). Unknown
   hosts 404 and fall back to a coloured letter tile. Remove `faviconUrl()` in `js/app.js`
   if you want the extension fully offline.
+- **Undo last import** (Settings > Account, or Your Data) brings back the setup an import replaced. It is
+  kept under `bookmarkle:beforeimport` until the next import. Deleted wallpapers go to the Trash.

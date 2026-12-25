@@ -154,6 +154,8 @@
   // and the saved data only points to it, so small changes stay quick to save.
   const STORED = 'stored:';
   const IMAGE_KEY = 'bookmarkle:image:';
+  // The setup an import replaced, so it can be brought back.
+  const UNDO_KEY = 'bookmarkle:beforeimport';
 
   async function storeImage(dataUrl) {
     const id = uid();
@@ -183,8 +185,12 @@
   }
 
   // Moves pictures that are still inside the saved data out to their own keys.
+  function trashedWallpapers(data) {
+    return (data.trash || []).filter(t => t.kind === 'wallpaper' && t.payload).map(t => t.payload);
+  }
+
   async function moveImagesOut(data) {
-    const boxes = data.wallpapers.user.map(w => [w, 'src'])
+    const boxes = data.wallpapers.user.concat(trashedWallpapers(data)).map(w => [w, 'src'])
       .concat(Object.values(data.themes).map(t => [t, 'wallpaperSrc']));
     const moved = new Map();
     for (const [box, key] of boxes) {
@@ -202,8 +208,12 @@
   // Removes pictures nothing points to. New ones are spared: another tab may be adding them.
   async function dropUnusedImages() {
     if (!chrome.storage.local.getKeys) { return; }
-    const used = new Set(state.wallpapers.user.map(w => w.src)
-      .concat(Object.values(state.themes).map(t => t.wallpaperSrc)));
+    // Deleted wallpapers and the setup kept for undoing an import still need theirs.
+    const before = (await chrome.storage.local.get(UNDO_KEY))[UNDO_KEY];
+    const used = new Set([state, before?.state].filter(Boolean).flatMap(d => [
+      ...d.wallpapers.user.concat(trashedWallpapers(d)).map(w => w.src),
+      ...Object.values(d.themes).map(t => t.wallpaperSrc)
+    ]));
     const old = (await chrome.storage.local.getKeys()).filter(k => {
       if (!k.startsWith(IMAGE_KEY)) { return false; }
       const id = k.slice(IMAGE_KEY.length);
@@ -475,6 +485,10 @@
       page.columns[col].push(e.payload);
     } else if (e.kind === 'page') {
       state.pages.push(e.payload);
+    } else if (e.kind === 'wallpaper') {
+      const w = e.payload;
+      const have = state.wallpapers.user.some(x => x.id === w.id || (w.sourceId && x.sourceId === w.sourceId));
+      if (!have) { state.wallpapers.user.unshift(w); }
     }
     state.trash.splice(i, 1);
     commit();
@@ -531,7 +545,10 @@
   }
 
   function deleteUserWallpaper(id) {
-    state.wallpapers.user = state.wallpapers.user.filter(w => w.id !== id);
+    const i = state.wallpapers.user.findIndex(w => w.id === id);
+    if (i < 0) { return; }
+    const removed = state.wallpapers.user.splice(i, 1)[0];
+    state.trash.unshift({ id: uid(), kind: 'wallpaper', label: removed.name, payload: removed, at: Date.now() });
     commit();
   }
 
@@ -561,12 +578,35 @@
     return t;
   }
 
-  async function importData(data) {
-    const next = migrate(data);
-    await moveImagesOut(next);
+  // Replaces everything, keeping what was there under UNDO_KEY.
+  async function swapState(next, info) {
+    try {
+      await chrome.storage.local.set({ [UNDO_KEY]: { ...info, at: Date.now(), state: structuredClone(state) } });
+    } catch { throw Object.assign(new Error('could not keep the current setup'), { unsafe: true }); }
+    next.rev = Math.max(state.rev || 0, next.rev || 0);
     state = next;
     commit();
     return state;
+  }
+
+  async function importData(data) {
+    const next = migrate(data);
+    await moveImagesOut(next);
+    return swapState(next, { undone: false });
+  }
+
+  // When the last import (or its undo) happened, or null.
+  async function importInfo() {
+    const kept = (await chrome.storage.local.get(UNDO_KEY))[UNDO_KEY];
+    return kept?.state ? { at: kept.at, undone: !!kept.undone } : null;
+  }
+
+  // Swaps the two setups, so undoing can itself be undone.
+  async function undoImport() {
+    const kept = (await chrome.storage.local.get(UNDO_KEY))[UNDO_KEY];
+    if (!kept?.state) { return false; }
+    await swapState(migrate(kept.state), { undone: !kept.undone });
+    return true;
   }
 
   function resetAll() {
@@ -616,6 +656,8 @@
     wallpaperById,
     applyWallpaperToTheme,
     importData,
+    importInfo,
+    undoImport,
     storeImage,
     readImage,
     makeThumb,
